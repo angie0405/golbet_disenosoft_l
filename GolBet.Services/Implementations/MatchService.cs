@@ -5,23 +5,27 @@ using GolBet.Repositories.Interfaces;
 using GolBet.Services.DTOs;
 using GolBet.Services.Helpers;
 using GolBet.Services.Interfaces;
+using Microsoft.Extensions.Logging;   // nuevo using
 
 namespace GolBet.Services.Implementations;
 
 public class MatchService : IMatchService
 {
     private readonly IMatchRepository _matchRepository;
-    private readonly IBetRepository _betRepository;      // nuevo
+    private readonly IBetRepository _betRepository;
     private readonly IMapper _mapper;
+    private readonly ILogger<MatchService> _logger;   // nuevo campo
 
     public MatchService(
         IMatchRepository matchRepository,
-        IBetRepository betRepository,                    // nuevo
-        IMapper mapper)
+        IBetRepository betRepository,
+        IMapper mapper,
+        ILogger<MatchService> logger)                 // nuevo parámetro
     {
         _matchRepository = matchRepository;
-        _betRepository = betRepository;                  // nuevo
+        _betRepository = betRepository;
         _mapper = mapper;
+        _logger = logger;                             // nueva asignación
     }
 
     public async Task<IEnumerable<MatchDto>> GetBoardAsync(MatchStatus? status = null, string? search = null)
@@ -70,18 +74,6 @@ public class MatchService : IMatchService
     public async Task DeactivateAsync(int id)
         => await _matchRepository.DeactivateAsync(id);
 
-    // ---- Business rules (Guía, regla #1 y afines) ----
-    private static void ValidateBusinessRules(MatchFormDto dto)
-    {
-        if (dto.HomeTeamId == dto.AwayTeamId)
-            throw new InvalidOperationException(
-                "El equipo local y el visitante no pueden ser el mismo.");
-
-        if (dto.Date.ToUtcFromColombia() <= DateTime.UtcNow)
-            throw new InvalidOperationException(
-                "La fecha del partido debe ser futura.");
-    }
-
     public async Task StartMatchAsync(int id)
     {
         var match = await _matchRepository.GetByIdAsync(id)
@@ -104,7 +96,6 @@ public class MatchService : IMatchService
         if (match.Status == MatchStatus.Finished)
             throw new InvalidOperationException(
                 "Este partido ya fue cerrado y sus apuestas resueltas.");
-
         if (match.Status != MatchStatus.InProgress)
             throw new InvalidOperationException(
                 "El partido debe estar «En juego» para cerrarse. Inícialo primero.");
@@ -140,6 +131,12 @@ public class MatchService : IMatchService
         // 4. ONE save: the match, every bet and every balance — ONE transaction
         await _matchRepository.UpdateAsync(match);
 
+        _logger.LogInformation(
+            "Match {MatchId} closed {HomeGoals}-{AwayGoals}: " +
+            "{ResolvedBets} bets resolved, {WonBets} won, {TotalPaid} paid",
+            match.Id, dto.HomeGoals, dto.AwayGoals,
+            summary.ResolvedBets, summary.WonBets, summary.TotalPaid);
+
         return summary;
     }
 
@@ -147,4 +144,16 @@ public class MatchService : IMatchService
         => homeGoals > awayGoals ? BetPick.Home
          : homeGoals < awayGoals ? BetPick.Away
          : BetPick.Draw;
+
+    // ---- Business rules (Guía, regla #1 y afines) ----
+    private static void ValidateBusinessRules(MatchFormDto dto)
+    {
+        if (dto.HomeTeamId == dto.AwayTeamId)
+            throw new InvalidOperationException(
+                "El equipo local y el visitante no pueden ser el mismo.");
+
+        if (dto.Date.ToUtcFromColombia() <= DateTime.UtcNow)
+            throw new InvalidOperationException(
+                "La fecha del partido debe ser futura.");
+    }
 }
